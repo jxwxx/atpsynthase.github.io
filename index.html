@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ATP 합성효소 3D 시뮬레이션 (pH 구동력 반영)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0b1020;
+      color: #eef2ff;
+      overflow: hidden;
+      display: flex;
+      height: 100vh;
+    }
+    #panel {
+      width: 320px;
+      min-width: 280px;
+      background: rgba(15, 23, 42, 0.92);
+      border-right: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+      z-index: 10;
+    }
+    h1 { font-size: 16px; font-weight: 700; color: #f8fafc; line-height: 1.3; }
+    .sub { font-size: 11px; color: #94a3b8; line-height: 1.4; }
+    .card {
+      background: rgba(30, 41, 59, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-title { font-size: 12px; font-weight: 600; color: #cbd5e1; }
+    label { font-size: 12px; color: #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
+    input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+    .val { font-variant-numeric: tabular-nums; font-weight: 600; color: #38bdf8; }
+    .status-box {
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.45;
+      border: 1px solid transparent;
+    }
+    .st-active { background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #a7f3d0; }
+    .st-low { background: rgba(245, 158, 11, 0.15); border-color: #f59e0b; color: #fde68a; }
+    .st-stop { background: rgba(239, 68, 68, 0.15); border-color: #ef4444; color: #fecaca; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      flex: 1;
+      min-width: 110px;
+      padding: 8px 10px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 8px;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    button:hover { background: #334155; }
+    button.on { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.alpha-on { background: #2563eb; border-color: #60a5fa; }
+    button.beta-on { background: #db2777; border-color: #f472b6; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .metric {
+      background: rgba(15, 23, 42, 0.65);
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+    }
+    .metric-num { font-size: 16px; font-weight: 700; color: #f8fafc; font-variant-numeric: tabular-nums; }
+    .metric-lbl { font-size: 10px; color: #94a3b8; margin-top: 2px; }
+    #viewport { flex: 1; position: relative; }
+    #hint {
+      position: absolute;
+      bottom: 12px;
+      right: 16px;
+      font-size: 11px;
+      color: rgba(226, 232, 240, 0.65);
+      pointer-events: none;
+    }
+    @media (max-width: 720px) {
+      body { flex-direction: column-reverse; }
+      #panel { width: 100%; height: 46vh; border-right: none; border-top: 1px solid rgba(148,163,184,0.25); }
+      #viewport { height: 54vh; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <aside id="panel">
+    <div>
+      <h1>ATP 합성효소 3D 시뮬레이션</h1>
+      <p class="sub">상하 반전 구조(상단 F₁ 촉매 머리 · 하단 F₀ c-ring) · 문헌 기반 ΔpH 구동력 판정</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title">pH 및 양성자 구동력(Δp) 설정</div>
+      <label>하단 H⁺ 유입측 pH (막간/루멘) <span id="vPhOut" class="val">5.4</span></label>
+      <input id="phOut" type="range" min="3.0" max="9.0" step="0.1" value="5.4" />
+
+      <label>상단 기질/스트로마 pH <span id="vPhIn" class="val">8.0</span></label>
+      <input id="phIn" type="range" min="5.0" max="10.5" step="0.1" value="8.0" />
+
+      <label>막전위 Δψ (mV) <span id="vPsi" class="val">0</span></label>
+      <input id="psi" type="range" min="0" max="180" step="5" value="0" />
+
+      <div id="statusBox" class="status-box st-active"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">소단위 표시 전환 (α / β 개별 제어)</div>
+      <div class="btn-row">
+        <button id="toggleAlpha" class="alpha-on">α 소단위: 표시</button>
+        <button id="toggleBeta" class="beta-on">β 소단위: 표시</button>
+      </div>
+      <div class="btn-row">
+        <button id="togglePlay" class="on">일시정지</button>
+        <button id="btnStep">120° 스텝 회전</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">실시간 상태</div>
+      <div class="metrics">
+        <div class="metric">
+          <div id="mAtp" class="metric-num">0</div>
+          <div class="metric-lbl">생성 ATP (누적)</div>
+        </div>
+        <div class="metric">
+          <div id="mDp" class="metric-num">153 mV</div>
+          <div class="metric-lbl">구동력 (Δp)</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <main id="viewport">
+    <div id="hint">마우스 드래그: 회전 · 휠: 확대/축소</div>
+  </main>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const viewport = document.getElementById('viewport');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1020);
+
+    const camera = new THREE.PerspectiveCamera(45, viewport.clientWidth / viewport.clientHeight, 0.1, 100);
+    camera.position.set(8.5, 4.8, 10.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    viewport.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.4, 0);
+
+    // 조명
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    dirLight.position.set(8, 12, 10);
+    scene.add(dirLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    rimLight.position.set(-8, -4, -6);
+    scene.add(rimLight);
+
+    // 전체 효소 그룹 (뒤집힌 구조: 하단 F0 막 매립, 상단 F1 머리)
+    const enzyme = new THREE.Group();
+    scene.add(enzyme);
+
+    // 지질이중층 막 (하단 y = -1.6 위치)
+    const membraneGeo = new THREE.CylinderGeometry(5.2, 5.2, 1.5, 48, 1, false);
+    const membraneMat = new THREE.MeshPhysicalMaterial({
+      color: 0x334155,
+      transparent: true,
+      opacity: 0.32,
+      roughness: 0.7,
+      depthWrite: false
+    });
+    const membrane = new THREE.Mesh(membraneGeo, membraneMat);
+    membrane.position.y = -1.6;
+    enzyme.add(membrane);
+
+    // 회전부 그룹 (F0 c-ring + γ축)
+    const rotor = new THREE.Group();
+    enzyme.add(rotor);
+
+    // c-ring (하단 F0)
+    const cCount = 10;
+    const cRingRadius = 1.15;
+    const cGeo = new THREE.CylinderGeometry(0.28, 0.28, 1.65, 16);
+    const cMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.35, metalness: 0.15 });
+    for (let i = 0; i < cCount; i++) {
+      const angle = (i / cCount) * Math.PI * 2;
+      const subunit = new THREE.Mesh(cGeo, cMat);
+      subunit.position.set(Math.cos(angle) * cRingRadius, -1.6, Math.sin(angle) * cRingRadius);
+      rotor.add(subunit);
+    }
+
+    // 중앙 γ(감마) 축 (위로 뻗음)
+    const gammaGeo = new THREE.CylinderGeometry(0.32, 0.42, 4.3, 20);
+    const gammaMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.2 });
+    const gamma = new THREE.Mesh(gammaGeo, gammaMat);
+    gamma.position.y = 0.7;
+    rotor.add(gamma);
+
+    // 상단 F1 머리: α3β3 육량체 (고정자 쪽, γ축이 내부에서 회전)
+    const alphaGroup = new THREE.Group();
+    const betaGroup = new THREE.Group();
+    enzyme.add(alphaGroup);
+    enzyme.add(betaGroup);
+
+    const headGeo = new THREE.SphereGeometry(0.88, 24, 24);
+    headGeo.scale(0.95, 1.25, 0.95);
+    const alphaMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.35 });
+    const betaMat = new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.35 });
+
+    const headRadius = 1.65;
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      const isAlpha = i % 2 === 0;
+      const mesh = new THREE.Mesh(headGeo, isAlpha ? alphaMat : betaMat);
+      mesh.position.set(Math.cos(angle) * headRadius, 2.25, Math.sin(angle) * headRadius);
+      if (isAlpha) alphaGroup.add(mesh);
+      else betaGroup.add(mesh);
+    }
+
+    // 고정자 b-arm (옆에서 F0와 F1 상단을 잡아주는 막대)
+    const statorGeo = new THREE.CylinderGeometry(0.18, 0.18, 4.4, 14);
+    const statorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 });
+    const stator = new THREE.Mesh(statorGeo, statorMat);
+    stator.position.set(2.85, 0.35, 0);
+    enzyme.add(stator);
+
+    // H+ 입자 (아래 -> 위로 이동하는 양성자 흐름 시각화)
+    const protons = [];
+    const protonGeo = new THREE.SphereGeometry(0.12, 12, 12);
+    const protonMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    for (let i = 0; i < 18; i++) {
+      const p = new THREE.Mesh(protonGeo, protonMat);
+      p.userData = {
+        angle: Math.random() * Math.PI * 2,
+        phase: Math.random(),
+        radius: 1.45 + Math.random() * 0.45
+      };
+      scene.add(p);
+      protons.push(p);
+    }
+
+    // UI 요소 연결
+    const phOutEl = document.getElementById('phOut');
+    const phInEl = document.getElementById('phIn');
+    const psiEl = document.getElementById('psi');
+    const vPhOut = document.getElementById('vPhOut');
+    const vPhIn = document.getElementById('vPhIn');
+    const vPsi = document.getElementById('vPsi');
+    const statusBox = document.getElementById('statusBox');
+    const mAtp = document.getElementById('mAtp');
+    const mDp = document.getElementById('mDp');
+
+    const toggleAlphaBtn = document.getElementById('toggleAlpha');
+    const toggleBetaBtn = document.getElementById('toggleBeta');
+    const togglePlayBtn = document.getElementById('togglePlay');
+    const btnStep = document.getElementById('btnStep');
+
+    let isPlaying = true;
+    let showAlpha = true;
+    let showBeta = true;
+    let atpCount = 0;
+    let angleAccum = 0;
+    let currentSpeed = 0;
+
+    function evaluatePMF() {
+      const phOut = parseFloat(phOutEl.value);
+      const phIn = parseFloat(phInEl.value);
+      const psi = parseFloat(psiEl.value);
+      vPhOut.textContent = phOut.toFixed(1);
+      vPhIn.textContent = phIn.toFixed(1);
+      vPsi.textContent = psi.toFixed(0);
+
+      const deltaPH = phIn - phOut;
+      const dp = Math.round(psi + 59 * deltaPH); // 25°C 기준 근사식 (mV)
+      mDp.textContent = `${dp} mV`;
+
+      // 극단적 pH 변성 체크
+      if (phOut < 4.0 || phIn < 4.0 || phOut > 9.5 || phIn > 9.5) {
+        currentSpeed = 0;
+        statusBox.className = 'status-box st-stop';
+        statusBox.innerHTML = '<b>작동 불가 (변성 위험)</b><br/>pH가 4.0 미만 또는 9.5를 초과하여 소단위 구조가 손상될 수 있습니다.';
+        return;
+      }
+
+      if (dp >= 120) {
+        currentSpeed = Math.min(2.8, 0.5 + (dp - 120) * 0.012);
+        statusBox.className = 'status-box st-active';
+        statusBox.innerHTML = `<b>ATP 합성 작동 (정방향)</b><br/>ΔpH = ${deltaPH.toFixed(1)} · 구동력(Δp=${dp}mV)이 충분해 회전하며 ATP를 합성합니다.`;
+      } else if (dp >= 40) {
+        currentSpeed = 0.2;
+        statusBox.className = 'status-box st-low';
+        statusBox.innerHTML = `<b>저속 / 임계 부근</b><br/>ΔpH = ${deltaPH.toFixed(1)} · 구동력이 부족해 실제 합성 효율이 크게 떨어집니다.`;
+      } else {
+        currentSpeed = -0.35; // 역회전(ATP 가수분해 방향)
+        statusBox.className = 'status-box st-stop';
+        statusBox.innerHTML = `<b>합성 중단 / 역반응 위험</b><br/>ΔpH = ${deltaPH.toFixed(1)} · 구동력이 40mV 미만이라 ATP를 합성하지 못하거나 분해 방향으로 역회전합니다.`;
+      }
+    }
+
+    phOutEl.addEventListener('input', evaluatePMF);
+    phInEl.addEventListener('input', evaluatePMF);
+    psiEl.addEventListener('input', evaluatePMF);
+
+    toggleAlphaBtn.addEventListener('click', () => {
+      showAlpha = !showAlpha;
+      alphaGroup.visible = showAlpha;
+      toggleAlphaBtn.textContent = `α 소단위: ${showAlpha ? '표시' : '숨김'}`;
+      toggleAlphaBtn.className = showAlpha ? 'alpha-on' : '';
+    });
+
+    toggleBetaBtn.addEventListener('click', () => {
+      showBeta = !showBeta;
+      betaGroup.visible = showBeta;
+      toggleBetaBtn.textContent = `β 소단위: ${showBeta ? '표시' : '숨김'}`;
+      toggleBetaBtn.className = showBeta ? 'beta-on' : '';
+    });
+
+    togglePlayBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      togglePlayBtn.textContent = isPlaying ? '일시정지' : '재생';
+      togglePlayBtn.className = isPlaying ? 'on' : '';
+    });
+
+    btnStep.addEventListener('click', () => {
+      const stepRad = (120 * Math.PI) / 180;
+      rotor.rotation.y += stepRad;
+      atpCount += 1;
+      mAtp.textContent = atpCount;
+    });
+
+    evaluatePMF();
+
+    // 리사이즈 대응
+    window.addEventListener('resize', () => {
+      camera.aspect = viewport.clientWidth / viewport.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+    });
+
+    // 애니메이션 루프
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      if (isPlaying && currentSpeed !== 0) {
+        const dRot = currentSpeed * dt;
+        rotor.rotation.y += dRot;
+
+        if (currentSpeed > 0.3) {
+          angleAccum += dRot;
+          const stepRad = (120 * Math.PI) / 180;
+          if (angleAccum >= stepRad) {
+            angleAccum -= stepRad;
+            atpCount += 1;
+            mAtp.textContent = atpCount;
+          }
+        }
+      }
+
+      // H+ 입자 이동 (하단 F0 -> 상단 방향)
+      protons.forEach((p) => {
+        if (isPlaying && currentSpeed !== 0) {
+          p.userData.phase += (currentSpeed * 0.22) * dt;
+          if (p.userData.phase > 1) p.userData.phase -= 1;
+          if (p.userData.phase < 0) p.userData.phase += 1;
+        }
+        const y = -3.6 + p.userData.phase * 4.4;
+        p.position.set(
+          Math.cos(p.userData.angle) * p.userData.radius,
+          y,
+          Math.sin(p.userData.angle) * p.userData.radius
+        );
+      });
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
